@@ -4,12 +4,14 @@ import { DataTable, type TableAction, type TableColumn } from "@/components/ui";
 import { fetchReservations } from "@/lib/api";
 import type { Reservation } from "@/types/ticket-trip";
 import dayjs from "dayjs";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 export default function ReservationsPage() {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [loadingReservations, setLoadingReservations] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     async function loadReservations() {
@@ -130,7 +132,7 @@ export default function ReservationsPage() {
         </svg>
       ),
       onClick: (reservation) => {
-        console.log("View reservation:", reservation);
+        router.push(`/adventures/${reservation.adventure}`);
       },
     },
   ];
