@@ -1,3 +1,5 @@
+import axios, { type AxiosRequestConfig } from "axios";
+
 import type {
   AdventureDetail,
   AdventuresResponse,
@@ -7,22 +9,89 @@ import type {
 
 const API_URL = "/api";
 
-async function handleResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({
-      message: "Something went wrong",
-    }));
+const STALE_TIME = 30_000;
 
-    throw new Error(error.message || "Request failed");
+const http = axios.create({
+  baseURL: API_URL,
+});
+
+interface CacheEntry<T> {
+  data: T;
+  updatedAt: number;
+}
+
+const cache = new Map<string, CacheEntry<unknown>>();
+const inFlight = new Map<string, Promise<unknown>>();
+
+function getErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as { message?: string } | undefined;
+
+    return data?.message || error.message || "Request failed";
   }
 
-  return response.json();
+  return error instanceof Error ? error.message : "Request failed";
+}
+
+async function get<T>(
+  url: string,
+  config?: AxiosRequestConfig,
+): Promise<T> {
+  try {
+    const { data } = await http.get<T>(url, config);
+
+    return data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error));
+  }
+}
+
+function revalidate<T>(key: string, request: () => Promise<T>): Promise<T> {
+  const pending = inFlight.get(key) as Promise<T> | undefined;
+
+  if (pending) {
+    return pending;
+  }
+
+  const promise = request()
+    .then((data) => {
+      cache.set(key, { data, updatedAt: Date.now() });
+
+      return data;
+    })
+    .finally(() => {
+      inFlight.delete(key);
+    });
+
+  inFlight.set(key, promise);
+
+  return promise;
+}
+
+async function swr<T>(key: string, request: () => Promise<T>): Promise<T> {
+  const entry = cache.get(key) as CacheEntry<T> | undefined;
+
+  if (!entry) {
+    return revalidate(key, request);
+  }
+
+  if (Date.now() - entry.updatedAt > STALE_TIME) {
+    void revalidate(key, request).catch(() => {});
+  }
+
+  return entry.data;
+}
+
+function invalidate(prefix: string) {
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+    }
+  }
 }
 
 export async function fetchCities(): Promise<City[]> {
-  const response = await fetch(`${API_URL}/cities`);
-
-  return handleResponse<City[]>(response);
+  return swr("cities", () => get<City[]>("/cities"));
 }
 
 export async function fetchAdventures(
@@ -42,21 +111,21 @@ export async function fetchAdventures(
     params.set("duration", duration);
   }
 
-  const response = await fetch(`${API_URL}/adventures?${params.toString()}`);
+  const query = params.toString();
 
-  return handleResponse<AdventuresResponse>(response);
+  return swr(`adventures?${query}`, () =>
+    get<AdventuresResponse>(`/adventures?${query}`),
+  );
 }
 
 export async function fetchAdventure(id: string): Promise<AdventureDetail> {
-  const response = await fetch(`${API_URL}/adventures/detail?adventure=${id}`);
-
-  return handleResponse<AdventureDetail>(response);
+  return swr(`adventure:${id}`, () =>
+    get<AdventureDetail>(`/adventures/detail?adventure=${id}`),
+  );
 }
 
 export async function fetchReservations(): Promise<Reservation[]> {
-  const response = await fetch(`${API_URL}/reservations`);
-
-  return handleResponse<Reservation[]>(response);
+  return swr("reservations", () => get<Reservation[]>("/reservations"));
 }
 
 export async function createReservation(data: {
@@ -65,13 +134,18 @@ export async function createReservation(data: {
   person: number;
   adventure: string;
 }) {
-  const response = await fetch(`${API_URL}/reservations/new`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(data),
-  });
+  try {
+    const response = await http.post<{ success: boolean }>(
+      "/reservations/new",
+      data,
+    );
 
-  return handleResponse<{ success: boolean }>(response);
+    invalidate("reservations");
+    invalidate("adventure:");
+    invalidate("adventures?");
+
+    return response.data;
+  } catch (error) {
+    throw new Error(getErrorMessage(error));
+  }
 }

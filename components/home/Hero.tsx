@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 export default function Hero() {
   return (
     <section
@@ -43,6 +45,14 @@ export default function Hero() {
             </a>
           </div>
         </div>
+        <Image
+          src="/airplane1.png"
+          alt="Airplane"
+          width={400}
+          height={250}
+          className="absolute right-1 bottom-60 rotate-12 w-[400px] h-auto [filter:drop-shadow(2px_0_0_white)_drop-shadow(-2px_0_0_white)_drop-shadow(0_2px_0_white)_drop-shadow(0_-2px_0_white)]"
+          priority
+        />
       </div>
     </section>
   );
